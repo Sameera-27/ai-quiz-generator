@@ -1,23 +1,57 @@
 import os
 import sys
+from datetime import timedelta
 from flask import Flask, jsonify
 from flask_cors import CORS
+from flask_jwt_extended import JWTManager
 from dotenv import load_dotenv
 
-# Add the workspace root to Python path so relative imports work correctly
-# if app.py is executed directly from inside the backend directory.
+# Add the backend directory and workspace root to Python path so database
+# and security modules resolve correctly when running app.py
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Load environment variables
 load_dotenv()
 
-from backend.utils.db import test_connection
-from backend.routes.auth import auth_bp
+from database.connection import get_db_connection
+from routes.auth import auth_bp
 
 app = Flask(__name__)
 
+# Configure Flask-JWT-Extended
+app.config["JWT_SECRET_KEY"] = os.getenv("JWT_SECRET_KEY", "dev_jwt_secret_key_987654321")
+try:
+    token_hours = int(os.getenv("JWT_ACCESS_TOKEN_EXPIRES_HOURS", "24"))
+except ValueError:
+    token_hours = 24
+app.config["JWT_ACCESS_TOKEN_EXPIRES"] = timedelta(hours=token_hours)
+
+jwt = JWTManager(app)
+
+# Custom JWT loaders to format authorization errors to match our JSON contract
+@jwt.expired_token_loader
+def expired_token_callback(jwt_header, jwt_payload):
+    return jsonify({
+        "error": "UNAUTHORIZED",
+        "message": "Token has expired"
+    }), 401
+
+@jwt.invalid_token_loader
+def invalid_token_callback(error):
+    return jsonify({
+        "error": "UNAUTHORIZED",
+        "message": "Invalid token"
+    }), 401
+
+@jwt.unauthorized_loader
+def missing_token_callback(error):
+    return jsonify({
+        "error": "UNAUTHORIZED",
+        "message": "Authentication token is missing"
+    }), 401
+
 # Configure CORS
-# We read origins from the environment or default to common local frontend development ports
 allowed_origins_env = os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173")
 origins = [origin.strip() for origin in allowed_origins_env.split(",") if origin.strip()]
 
@@ -27,10 +61,15 @@ CORS(app, resources={r"/api/*": {"origins": origins}})
 app.register_blueprint(auth_bp, url_prefix='/api')
 
 # Test database connection at startup
-if test_connection():
-    print("Database Connection: OK (Connected to MongoDB)")
+conn = get_db_connection()
+if conn:
+    print("Database Connection: OK (Connected to SQL Database)")
+    try:
+        conn.close()
+    except Exception:
+        pass
 else:
-    print("Database Connection: WARNING (Could not connect to MongoDB. Please ensure MongoDB is running.)", file=sys.stderr)
+    print("Database Connection: WARNING (Could not connect to SQL Database. Please ensure MySQL is running.)", file=sys.stderr)
 
 # Global Error Handlers
 @app.errorhandler(404)
@@ -56,5 +95,4 @@ def internal_server_error(error):
 
 if __name__ == '__main__':
     port = int(os.getenv("PORT", 5000))
-    # Run server on all interfaces for ease of testing
     app.run(host='0.0.0.0', port=port, debug=True)
