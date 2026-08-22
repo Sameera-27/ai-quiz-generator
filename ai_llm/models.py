@@ -1,5 +1,5 @@
 """
-Pydantic data models for documents, pages, and chunks.
+Pydantic data models for documents, pages, chunks, and search results.
 """
 
 from typing import Dict, Any, List, Optional
@@ -88,4 +88,22 @@ class DocumentChunk(BaseModel):
     metadata: Dict[str, Any] = Field(
         default_factory=dict,
         description="Combined chunk metadata (document_id, source, page, chunk_id, etc.)"
+    )
+
+
+class SearchResult(BaseModel):
+    """
+    Represents a retrieved document chunk matched from FAISS vector search.
+    """
+    chunk: DocumentChunk = Field(
+        ...,
+        description="The matched DocumentChunk instance containing text and metadata"
+    )
+    score: float = Field(
+        ...,
+        description="Similarity score (Cosine Similarity range 0.0 to 1.0)"
+    )
+    rank: int = Field(
+        ...,
+        description="1-indexed rank order in search results"
     )
